@@ -1,0 +1,634 @@
+name: Build Afuma Water Atm App (Full Hardware Ready + Hybrid Live)
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+    inputs:
+      app_name:
+        description: 'ایپ کا نام درج کریں'
+        required: true
+        default: 'Afuma Water Atm'
+      package_name:
+        description: 'پیکیج کا نام (com.example.app)'
+        required: true
+        default: 'com.afumawater.atm'
+      version_code:
+        description: 'ورژن کوڈ لکھیں'
+        required: true
+        default: '13015'
+      version_name:
+        description: 'ورژن کا نام لکھیں'
+        required: true
+        default: '2.15.0'
+      live_url:
+        description: 'کسٹمر پورٹل کا لائیو لنک'
+        required: false
+        default: 'https://afumawater.blogspot.com/'
+        type: string
+      atm_live_url:
+        description: 'مشین اسکرین کا لائیو لنک'
+        required: false
+        default: 'https://asghar9215-oss.github.io/Afuma-water/atm.html'
+        type: string
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'zulu'
+          java-version: '17'
+
+      - name: Install Tools
+        run: sudo apt-get update && sudo apt-get install -y imagemagick curl
+
+      - name: Prepare Project, Icons & Offline Fallback
+        run: |
+          PKG_NAME="${{ github.event.inputs.package_name || 'com.afumawater.atm' }}"
+          PKG_PATH=$(echo "$PKG_NAME" | tr '.' '/')
+
+          mkdir -p app/src/main/res/drawable \
+                   app/src/main/res/mipmap-mdpi \
+                   app/src/main/res/mipmap-hdpi \
+                   app/src/main/res/mipmap-xhdpi \
+                   app/src/main/res/mipmap-xxhdpi \
+                   app/src/main/res/mipmap-xxxhdpi \
+                   app/src/main/res/xml \
+                   app/src/main/assets \
+                   "app/src/main/java/$PKG_PATH"
+
+          if [ -f "atm.html" ]; then
+            cp atm.html app/src/main/assets/usb_atm.html
+          else
+            echo "<html><body><h1>Afuma Water ATM</h1></body></html>" > app/src/main/assets/usb_atm.html
+          fi
+
+          curl -s -L "https://i.ibb.co/Qj77DTbD/136711.jpg" -o raw_logo.jpg
+          convert raw_logo.jpg -resize 512x512\! app/src/main/res/drawable/ic_launcher.png
+          convert raw_logo.jpg -resize 48x48\!   app/src/main/res/mipmap-mdpi/ic_launcher.png
+          convert raw_logo.jpg -resize 72x72\!   app/src/main/res/mipmap-hdpi/ic_launcher.png
+          convert raw_logo.jpg -resize 96x96\!   app/src/main/res/mipmap-xhdpi/ic_launcher.png
+          convert raw_logo.jpg -resize 144x144\! app/src/main/res/mipmap-xxhdpi/ic_launcher.png
+          convert raw_logo.jpg -resize 192x192\! app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
+
+          cat << 'EOF' > app/src/main/res/xml/device_filter.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <usb-device vendor-id="12346" product-id="4097" />
+              <usb-device vendor-id="12346" />
+              <usb-device vendor-id="4292" product-id="60000" />
+              <usb-device vendor-id="4292" product-id="60016" />
+              <usb-device vendor-id="4292" />
+              <usb-device vendor-id="6790" product-id="29987" />
+              <usb-device vendor-id="6790" product-id="21972" />
+              <usb-device vendor-id="6790" />
+              <usb-device vendor-id="1027" product-id="24577" />
+              <usb-device vendor-id="1027" />
+          </resources>
+          EOF
+
+      - name: Generate MainActivity Part 1
+        run: |
+          PKG_NAME="${{ github.event.inputs.package_name || 'com.afumawater.atm' }}"
+          PKG_PATH=$(echo "$PKG_NAME" | tr '.' '/')
+
+          cat << 'EOF' > "app/src/main/java/$PKG_PATH/MainActivity.java"
+          package __PKG_NAME__;
+
+          import android.Manifest;
+          import android.app.Activity;
+          import android.app.DownloadManager;
+          import android.app.PendingIntent;
+          import android.content.BroadcastReceiver;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.content.IntentFilter;
+          import android.content.pm.PackageManager;
+          import android.hardware.usb.UsbDevice;
+          import android.hardware.usb.UsbDeviceConnection;
+          import android.hardware.usb.UsbManager;
+          import android.net.ConnectivityManager;
+          import android.net.NetworkInfo;
+          import android.net.Uri;
+          import android.os.Build;
+          import android.os.Bundle;
+          import android.os.Environment;
+          import android.provider.MediaStore;
+          import android.util.Base64;
+          import android.view.WindowManager;
+          import android.webkit.GeolocationPermissions;
+          import android.webkit.JavascriptInterface;
+          import android.webkit.PermissionRequest;
+          import android.webkit.URLUtil;
+          import android.webkit.ValueCallback;
+          import android.webkit.WebChromeClient;
+          import android.webkit.WebResourceError;
+          import android.webkit.WebResourceRequest;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+          import android.widget.Toast;
+
+          import com.hoho.android.usbserial.driver.UsbSerialDriver;
+          import com.hoho.android.usbserial.driver.UsbSerialPort;
+          import com.hoho.android.usbserial.driver.UsbSerialProber;
+          import com.hoho.android.usbserial.util.SerialInputOutputManager;
+
+          import java.nio.charset.StandardCharsets;
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.concurrent.Executors;
+
+          public class MainActivity extends Activity implements SerialInputOutputManager.Listener {
+              private WebView myWebView;
+              private ValueCallback<Uri[]> uploadMessage;
+              private final static int FILECHOOSER_RESULTCODE = 1;
+              private final static int HARDWARE_PERMS_REQ_CODE = 101;
+              private static final String ACTION_USB_PERMISSION = "__PKG_NAME__.USB_PERMISSION";
+
+              private UsbManager usbManager;
+              private UsbSerialPort serialPort;
+              private SerialInputOutputManager usbIoManager;
+              private final StringBuilder rxLineBuffer = new StringBuilder();
+              private boolean usbConnected = false;
+              private String usbDeviceLabel = "Disconnected";
+              private final String portalUrl = "__TARGET_URL__";
+              private final String atmLiveUrl = "__TARGET_ATM_URL__";
+              private boolean isCurrentlyOnAtmScreen = false;
+
+              private final BroadcastReceiver usbReceiver = new BroadcastReceiver() {
+                  @Override
+                  public void onReceive(Context context, Intent intent) {
+                      try {
+                          if (intent == null) return;
+                          String action = intent.getAction();
+                          if (ACTION_USB_PERMISSION.equals(action)) {
+                              synchronized (this) {
+                                  UsbDevice device = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE);
+                                  if (intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false) && device != null) {
+                                      openUsbDriver();
+                                  } else {
+                                      usbDeviceLabel = "Permission Denied";
+                                      notifyWebUsbState();
+                                  }
+                              }
+                          } else if (UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(action)) {
+                              loadAtmScreenHybrid();
+                              connectToUsbMachine();
+                          } else if (UsbManager.ACTION_USB_DEVICE_DETACHED.equals(action)) {
+                              disconnectUsb();
+                          }
+                      } catch (Throwable ignored) {}
+                  }
+              };
+
+              private void ensureHardwarePermissions() {
+                  if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return;
+                  List<String> needed = new ArrayList<>();
+                  String[] perms = new String[] {
+                      Manifest.permission.CAMERA,
+                      Manifest.permission.RECORD_AUDIO,
+                      Manifest.permission.ACCESS_FINE_LOCATION,
+                      Manifest.permission.ACCESS_COARSE_LOCATION
+                  };
+                  for (String p : perms) {
+                      if (checkSelfPermission(p) != PackageManager.PERMISSION_GRANTED) needed.add(p);
+                  }
+                  if (Build.VERSION.SDK_INT < 33) {
+                      if (checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+                          needed.add(Manifest.permission.READ_EXTERNAL_STORAGE);
+                      }
+                  }
+                  if (!needed.isEmpty()) requestPermissions(needed.toArray(new String[0]), HARDWARE_PERMS_REQ_CODE);
+              }
+
+              private boolean isNetworkAvailable() {
+                  try {
+                      ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+                      if (cm == null) return false;
+                      NetworkInfo active = cm.getActiveNetworkInfo();
+                      return active != null && active.isConnected();
+                  } catch (Throwable t) { return false; }
+              }
+
+              private void applyCacheStrategy() {
+                  if (myWebView == null) return;
+                  WebSettings ws = myWebView.getSettings();
+                  ws.setCacheMode(isNetworkAvailable() ? WebSettings.LOAD_DEFAULT : WebSettings.LOAD_CACHE_ELSE_NETWORK);
+              }
+
+              private void loadAtmScreenHybrid() {
+                  if (myWebView == null) return;
+                  isCurrentlyOnAtmScreen = true;
+                  applyCacheStrategy();
+                  myWebView.loadUrl(atmLiveUrl);
+              }
+
+              private void loadPortalScreenHybrid() {
+                  if (myWebView == null) return;
+                  isCurrentlyOnAtmScreen = false;
+                  applyCacheStrategy();
+                  myWebView.loadUrl(portalUrl);
+              }
+          EOF
+
+      - name: Generate MainActivity Part 2
+        run: |
+          PKG_NAME="${{ github.event.inputs.package_name || 'com.afumawater.atm' }}"
+          PKG_PATH=$(echo "$PKG_NAME" | tr '.' '/')
+          LIVE_URL="${{ github.event.inputs.live_url }}"
+          TARGET_URL="${LIVE_URL:-https://afumawater.blogspot.com/}"
+          ATM_URL="${{ github.event.inputs.atm_live_url }}"
+          TARGET_ATM_URL="${ATM_URL:-https://asghar9215-oss.github.io/Afuma-water/atm.html}"
+
+          cat << 'EOF' >> "app/src/main/java/$PKG_PATH/MainActivity.java"
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  try { getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); } catch (Throwable ignored) {}
+                  usbManager = (UsbManager) getSystemService(Context.USB_SERVICE);
+
+                  try {
+                      IntentFilter filter = new IntentFilter();
+                      filter.addAction(ACTION_USB_PERMISSION);
+                      filter.addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED);
+                      filter.addAction(UsbManager.ACTION_USB_DEVICE_DETACHED);
+                      if (Build.VERSION.SDK_INT >= 33) registerReceiver(usbReceiver, filter, Context.RECEIVER_EXPORTED);
+                      else registerReceiver(usbReceiver, filter);
+                  } catch (Throwable ignored) {}
+
+                  myWebView = new WebView(this);
+                  WebSettings webSettings = myWebView.getSettings();
+                  webSettings.setJavaScriptEnabled(true);
+                  webSettings.setDomStorageEnabled(true);
+                  webSettings.setAllowFileAccess(true);
+                  webSettings.setAllowContentAccess(true);
+                  webSettings.setGeolocationEnabled(true);
+                  webSettings.setDatabaseEnabled(true);
+                  webSettings.setMediaPlaybackRequiresUserGesture(false);
+                  applyCacheStrategy();
+
+                  myWebView.setWebViewClient(new WebViewClient() {
+                      @Override
+                      public void onPageFinished(WebView view, String url) { notifyWebUsbState(); }
+
+                      @Override
+                      public void onReceivedError(WebView view, int errorCode, String description, String failingUrl) {
+                          if (isCurrentlyOnAtmScreen && failingUrl != null && !failingUrl.startsWith("file://")) {
+                              view.loadUrl("file:///android_asset/usb_atm.html");
+                          }
+                      }
+
+                      @Override
+                      public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                          if (request != null && request.isForMainFrame() && isCurrentlyOnAtmScreen) {
+                              String u = request.getUrl() != null ? request.getUrl().toString() : "";
+                              if (!u.startsWith("file://")) view.loadUrl("file:///android_asset/usb_atm.html");
+                          }
+                      }
+
+                      @Override
+                      public boolean shouldOverrideUrlLoading(WebView view, String url) {
+                          if (url == null) return false;
+                          if (url.startsWith("tel:")) { startActivity(new Intent(Intent.ACTION_DIAL, Uri.parse(url))); return true; }
+                          if (url.startsWith("mailto:") || url.startsWith("sms:") || url.startsWith("geo:")) {
+                              try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); } catch (Exception ignored) {}
+                              return true;
+                          }
+                          if (url.startsWith("whatsapp:") || url.contains("api.whatsapp.com") || url.contains("wa.me")) {
+                              try {
+                                  Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+                                  intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                                  startActivity(intent);
+                              } catch (Exception e) {
+                                  Toast.makeText(MainActivity.this, "واٹس ایپ انسٹال نہیں ہے!", Toast.LENGTH_SHORT).show();
+                              }
+                              return true;
+                          }
+                          applyCacheStrategy();
+                          return false;
+                      }
+                  });
+
+                  myWebView.setWebChromeClient(new WebChromeClient() {
+                      @Override
+                      public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback callback) { callback.invoke(origin, true, false); }
+
+                      @Override
+                      public void onPermissionRequest(final PermissionRequest request) {
+                          runOnUiThread(() -> {
+                              try { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) request.grant(request.getResources()); } catch (Throwable ignored) {}
+                          });
+                      }
+
+                      @Override
+                      public boolean onShowFileChooser(WebView webView, ValueCallback<Uri[]> filePathCallback, WebChromeClient.FileChooserParams fileChooserParams) {
+                          if (uploadMessage != null) uploadMessage.onReceiveValue(null);
+                          uploadMessage = filePathCallback;
+                          try {
+                              Intent contentIntent = new Intent(Intent.ACTION_GET_CONTENT);
+                              contentIntent.addCategory(Intent.CATEGORY_OPENABLE);
+                              contentIntent.setType("image/*");
+
+                              Intent cameraIntent = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+                              List<Intent> extraIntents = new ArrayList<>();
+                              if (cameraIntent.resolveActivity(getPackageManager()) != null) extraIntents.add(cameraIntent);
+
+                              Intent chooser = Intent.createChooser(contentIntent, "تصویر یا کیمرا منتخب کریں");
+                              if (!extraIntents.isEmpty()) chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS, extraIntents.toArray(new Intent[0]));
+                              startActivityForResult(chooser, FILECHOOSER_RESULTCODE);
+                          } catch (Exception e) {
+                              try { startActivityForResult(fileChooserParams.createIntent(), FILECHOOSER_RESULTCODE); }
+                              catch (Exception ex) { uploadMessage = null; return false; }
+                          }
+                          return true;
+                      }
+                  });
+
+                  myWebView.setDownloadListener((downloadUrl, userAgent, contentDisposition, mimeType, contentLength) -> {
+                      try {
+                          DownloadManager.Request request = new DownloadManager.Request(Uri.parse(downloadUrl));
+                          request.setMimeType(mimeType);
+                          request.setTitle(URLUtil.guessFileName(downloadUrl, contentDisposition, mimeType));
+                          request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+                          request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, URLUtil.guessFileName(downloadUrl, contentDisposition, mimeType));
+                          DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+                          if (dm != null) dm.enqueue(request);
+                      } catch (Exception e) { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(downloadUrl))); }
+                  });
+
+                  myWebView.addJavascriptInterface(new UsbBridge(), "UsbAtm");
+                  setContentView(myWebView);
+                  ensureHardwarePermissions();
+                  handleStartupIntent(getIntent());
+              }
+
+              @Override
+              protected void onNewIntent(Intent intent) { super.onNewIntent(intent); setIntent(intent); handleStartupIntent(intent); }
+
+              private void handleStartupIntent(Intent intent) {
+                  try {
+                      boolean isUsbAttach = intent != null && UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(intent.getAction());
+                      List<UsbSerialDriver> drivers = usbManager != null ? UsbSerialProber.getDefaultProber().findAllDrivers(usbManager) : null;
+                      if (isUsbAttach || (drivers != null && !drivers.isEmpty())) {
+                          loadAtmScreenHybrid();
+                          myWebView.postDelayed(this::connectToUsbMachine, 350);
+                      } else { loadPortalScreenHybrid(); }
+                  } catch (Throwable t) { loadPortalScreenHybrid(); }
+              }
+
+              public class UsbBridge {
+                  @JavascriptInterface public void connectUsb() { runOnUiThread(() -> connectToUsbMachine()); }
+                  @JavascriptInterface public void openUsbTerminal() { runOnUiThread(() -> { loadAtmScreenHybrid(); myWebView.postDelayed(() -> connectToUsbMachine(), 300); }); }
+                  @JavascriptInterface public void openCustomerPortal() { runOnUiThread(() -> loadPortalScreenHybrid()); }
+                  @JavascriptInterface public void sendCommand(String jsonLine) { writeSerialLine(jsonLine); }
+                  @JavascriptInterface public boolean isUsbConnected() { return usbConnected; }
+              }
+
+              private void connectToUsbMachine() {
+                  try {
+                      if (usbManager == null) return;
+                      List<UsbSerialDriver> drivers = UsbSerialProber.getDefaultProber().findAllDrivers(usbManager);
+                      if (drivers == null || drivers.isEmpty()) { usbConnected = false; usbDeviceLabel = "No USB Device"; notifyWebUsbState(); return; }
+                      UsbSerialDriver driver = drivers.get(0);
+                      UsbDevice device = driver.getDevice();
+                      if (!usbManager.hasPermission(device)) {
+                          Intent permIntent = new Intent(ACTION_USB_PERMISSION);
+                          permIntent.setPackage(getPackageName());
+                          int flags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ? PendingIntent.FLAG_MUTABLE : 0;
+                          usbManager.requestPermission(device, PendingIntent.getBroadcast(this, 0, permIntent, flags));
+                          usbDeviceLabel = "Waiting Permission..."; notifyWebUsbState(); return;
+                      }
+                      openUsbDriver();
+                  } catch (Throwable t) { usbConnected = false; usbDeviceLabel = "Connect Err: " + t.getMessage(); notifyWebUsbState(); }
+              }
+
+              private void openUsbDriver() {
+                  try {
+                      disconnectUsb();
+                      if (usbManager == null) return;
+                      List<UsbSerialDriver> drivers = UsbSerialProber.getDefaultProber().findAllDrivers(usbManager);
+                      if (drivers == null || drivers.isEmpty()) return;
+                      UsbSerialDriver driver = drivers.get(0);
+                      UsbDeviceConnection connection = usbManager.openDevice(driver.getDevice());
+                      if (connection == null) { usbDeviceLabel = "Open Failed"; notifyWebUsbState(); return; }
+                      serialPort = driver.getPorts().get(0);
+                      serialPort.open(connection);
+                      serialPort.setParameters(115200, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE);
+                      try { serialPort.setDTR(true); } catch (Throwable ignored) {}
+                      try { serialPort.setRTS(true); } catch (Throwable ignored) {}
+                      usbIoManager = new SerialInputOutputManager(serialPort, this);
+                      Executors.newSingleThreadExecutor().submit(usbIoManager);
+                      usbConnected = true;
+                      usbDeviceLabel = driver.getDevice().getProductName() != null ? driver.getDevice().getProductName() : "ESP32 Water ATM";
+                      notifyWebUsbState();
+                      writeSerialLine("{\"cmd\":\"STATUS\"}");
+                  } catch (Throwable t) { usbConnected = false; usbDeviceLabel = "Driver Err: " + t.getMessage(); notifyWebUsbState(); }
+              }
+
+              private void disconnectUsb() {
+                  usbConnected = false; usbDeviceLabel = "Disconnected";
+                  try { if (usbIoManager != null) { usbIoManager.stop(); usbIoManager = null; } } catch (Throwable ignored) {}
+                  try { if (serialPort != null) { serialPort.close(); serialPort = null; } } catch (Throwable ignored) {}
+                  notifyWebUsbState();
+              }
+
+              private void writeSerialLine(String line) {
+                  if (serialPort == null || !usbConnected || line == null) return;
+                  try { serialPort.write((line.trim() + "\n").getBytes(StandardCharsets.UTF_8), 500); } catch (Throwable ignored) {}
+              }
+
+              @Override
+              public void onNewData(byte[] data) {
+                  try {
+                      String chunk = new String(data, StandardCharsets.UTF_8);
+                      synchronized (rxLineBuffer) {
+                          rxLineBuffer.append(chunk);
+                          int idx;
+                          while ((idx = rxLineBuffer.indexOf("\n")) >= 0) {
+                              String line = rxLineBuffer.substring(0, idx).trim();
+                              rxLineBuffer.delete(0, idx + 1);
+                              if (!line.isEmpty() && myWebView != null) {
+                                  final String b64 = Base64.encodeToString(line.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP);
+                                  runOnUiThread(() -> {
+                                      try { myWebView.evaluateJavascript("if(window.onEsp32Message) window.onEsp32Message(decodeURIComponent(escape(atob('" + b64 + "'))));", null); } catch (Throwable ignored) {}
+                                  });
+                              }
+                          }
+                      }
+                  } catch (Throwable ignored) {}
+              }
+
+              @Override public void onRunError(Exception e) { runOnUiThread(this::disconnectUsb); }
+
+              private void notifyWebUsbState() {
+                  try {
+                      if (myWebView == null) return;
+                      final String b64Label = Base64.encodeToString(usbDeviceLabel.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP);
+                      runOnUiThread(() -> {
+                          try { myWebView.evaluateJavascript("if(window.onUsbConnectionChanged) window.onUsbConnectionChanged(" + usbConnected + ", decodeURIComponent(escape(atob('" + b64Label + "'))));", null); } catch (Throwable ignored) {}
+                      });
+                  } catch (Throwable ignored) {}
+              }
+
+              @Override protected void onDestroy() { disconnectUsb(); try { unregisterReceiver(usbReceiver); } catch (Throwable ignored) {} super.onDestroy(); }
+
+              @Override
+              protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+                  if (requestCode == FILECHOOSER_RESULTCODE && uploadMessage != null) {
+                      Uri[] results = null;
+                      if (resultCode == Activity.RESULT_OK && data != null) {
+                          if (data.getClipData() != null) {
+                              int count = data.getClipData().getItemCount();
+                              results = new Uri[count];
+                              for (int i = 0; i < count; i++) results[i] = data.getClipData().getItemAt(i).getUri();
+                          } else if (data.getData() != null) results = new Uri[]{ data.getData() };
+                      }
+                      if (results == null) results = WebChromeClient.FileChooserParams.parseResult(resultCode, data);
+                      uploadMessage.onReceiveValue(results);
+                      uploadMessage = null;
+                  }
+              }
+
+              @Override public void onBackPressed() { if (myWebView != null && myWebView.canGoBack()) myWebView.goBack(); else super.onBackPressed(); }
+          }
+          EOF
+          sed -i "s|__PKG_NAME__|$PKG_NAME|g" "app/src/main/java/$PKG_PATH/MainActivity.java"
+          sed -i "s|__TARGET_URL__|$TARGET_URL|g" "app/src/main/java/$PKG_PATH/MainActivity.java"
+          sed -i "s|__TARGET_ATM_URL__|$TARGET_ATM_URL|g" "app/src/main/java/$PKG_PATH/MainActivity.java"
+
+      - name: Generate Manifest & Fresh Keystore
+        run: |
+          APP_NAME="${{ github.event.inputs.app_name || 'Afuma Water Atm' }}"
+          cat << EOF > app/src/main/AndroidManifest.xml
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-feature android:name="android.hardware.usb.host" android:required="false" />
+              <uses-feature android:name="android.hardware.camera" android:required="false" />
+              <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
+              <uses-feature android:name="android.hardware.microphone" android:required="false" />
+              <uses-feature android:name="android.hardware.location.gps" android:required="false" />
+              <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+              <uses-permission android:name="android.permission.CAMERA" />
+              <uses-permission android:name="android.permission.RECORD_AUDIO" />
+              <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+              <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+              <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+              <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+              <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
+              <queries>
+                  <package android:name="com.whatsapp" />
+                  <package android:name="com.whatsapp.w4b" />
+                  <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="https" /></intent>
+                  <intent><action android:name="android.intent.action.DIAL" /></intent>
+              </queries>
+              <application
+                  android:allowBackup="true"
+                  android:label="$APP_NAME"
+                  android:icon="@mipmap/ic_launcher"
+                  android:roundIcon="@mipmap/ic_launcher"
+                  android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen"
+                  android:usesCleartextTraffic="true">
+                  <activity android:name=".MainActivity"
+                      android:exported="true"
+                      android:launchMode="singleTask"
+                      android:configChanges="orientation|screenSize|keyboardHidden">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                      <intent-filter>
+                          <action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" />
+                      </intent-filter>
+                      <meta-data
+                          android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"
+                          android:resource="@xml/device_filter" />
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+          K_ALIAS="afuma_water_alias"
+          K_STORE_PASS="AfumaWaterAtm123"
+          K_PASS="AfumaWaterAtm123"
+
+          rm -f app/afumawater_master.keystore app/upload_certificate.pem
+          keytool -genkey -v -keystore app/afumawater_master.keystore -alias "$K_ALIAS" -keyalg RSA -keysize 2048 -validity 10000 -storepass "$K_STORE_PASS" -keypass "$K_PASS" -dname "CN=Afuma Water Atm, OU=App, O=AfumaWater, L=Lahore, S=Punjab, C=PK"
+          keytool -export -rfc -keystore app/afumawater_master.keystore -alias "$K_ALIAS" -file app/upload_certificate.pem -storepass "$K_STORE_PASS"
+
+      - name: Generate Gradle Files & Build AAB + APK
+        run: |
+          PKG_NAME="${{ github.event.inputs.package_name || 'com.afumawater.atm' }}"
+          V_CODE="${{ github.event.inputs.version_code || '13015' }}"
+          V_NAME="${{ github.event.inputs.version_name || '2.15.0' }}"
+          K_ALIAS="afuma_water_alias"
+          K_STORE_PASS="AfumaWaterAtm123"
+          K_PASS="AfumaWaterAtm123"
+
+          cat << 'EOF' > settings.gradle
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories { google(); mavenCentral(); maven { url 'https://jitpack.io' } }
+          }
+          rootProject.name = "afuma-water-atm"
+          include ':app'
+          EOF
+
+          cat << 'EOF' > build.gradle
+          buildscript { repositories { google(); mavenCentral() }; dependencies { classpath 'com.android.tools.build:gradle:8.2.2' } }
+          EOF
+
+          cat << EOF > app/build.gradle
+          plugins { id 'com.android.application' }
+          dependencies { implementation 'com.github.mik3y:usb-serial-for-android:3.7.3' }
+          android {
+              namespace "$PKG_NAME"
+              compileSdk 36
+              signingConfigs {
+                  release {
+                      storeFile file("afumawater_master.keystore")
+                      storePassword "$K_STORE_PASS"
+                      keyAlias "$K_ALIAS"
+                      keyPassword "$K_PASS"
+                  }
+              }
+              defaultConfig {
+                  applicationId "$PKG_NAME"
+                  minSdk 24
+                  targetSdk 36
+                  versionCode $V_CODE
+                  versionName "$V_NAME"
+              }
+              buildTypes {
+                  release {
+                      minifyEnabled false
+                      signingConfig signingConfigs.release
+                  }
+              }
+          }
+          EOF
+          echo "org.gradle.jvmargs=-Xmx2048m" > gradle.properties
+          echo "android.useAndroidX=true" >> gradle.properties
+
+          export GRADLE_USER_HOME=$HOME/.gradle_clean
+          gradle wrapper --gradle-version 8.5
+          ./gradlew :app:bundleRelease :app:assembleRelease --no-build-cache
+
+      - name: Upload Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Afuma_Water_Atm_Release_Files
+          path: |
+            app/build/outputs/bundle/release/app-release.aab
+            app/build/outputs/apk/release/app-release.apk
+            app/upload_certificate.pem
