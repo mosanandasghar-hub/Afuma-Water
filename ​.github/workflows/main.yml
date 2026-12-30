@@ -18,11 +18,11 @@ on:
       version_code:
         description: 'ورژن کوڈ لکھیں'
         required: true
-        default: '13015'
+        default: '10012'
       version_name:
         description: 'ورژن کا نام لکھیں'
         required: true
-        default: '2.15.0'
+        default: '1.2.0'
       live_url:
         description: 'کسٹمر پورٹل کا لائیو لنک'
         required: false
@@ -203,10 +203,11 @@ jobs:
                   for (String p : perms) {
                       if (checkSelfPermission(p) != PackageManager.PERMISSION_GRANTED) needed.add(p);
                   }
-                  if (Build.VERSION.SDK_INT < 33) {
-                      if (checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
-                          needed.add(Manifest.permission.READ_EXTERNAL_STORAGE);
-                      }
+                  if (Build.VERSION.SDK_INT >= 33) {
+                      if (checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) != PackageManager.PERMISSION_GRANTED) needed.add(Manifest.permission.READ_MEDIA_IMAGES);
+                      if (checkSelfPermission(Manifest.permission.READ_MEDIA_AUDIO) != PackageManager.PERMISSION_GRANTED) needed.add(Manifest.permission.READ_MEDIA_AUDIO);
+                  } else {
+                      if (checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) needed.add(Manifest.permission.READ_EXTERNAL_STORAGE);
                   }
                   if (!needed.isEmpty()) requestPermissions(needed.toArray(new String[0]), HARDWARE_PERMS_REQ_CODE);
               }
@@ -337,13 +338,17 @@ jobs:
                           try {
                               Intent contentIntent = new Intent(Intent.ACTION_GET_CONTENT);
                               contentIntent.addCategory(Intent.CATEGORY_OPENABLE);
-                              contentIntent.setType("image/*");
+                              contentIntent.setType("*/*");
+                              contentIntent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/*", "audio/*", "video/*", "application/pdf"});
+                              contentIntent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
 
                               Intent cameraIntent = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+                              Intent audioIntent = new Intent(MediaStore.Audio.Media.RECORD_SOUND_ACTION);
                               List<Intent> extraIntents = new ArrayList<>();
                               if (cameraIntent.resolveActivity(getPackageManager()) != null) extraIntents.add(cameraIntent);
+                              if (audioIntent.resolveActivity(getPackageManager()) != null) extraIntents.add(audioIntent);
 
-                              Intent chooser = Intent.createChooser(contentIntent, "تصویر یا کیمرا منتخب کریں");
+                              Intent chooser = Intent.createChooser(contentIntent, "فائل، تصویر یا کیمرا منتخب کریں");
                               if (!extraIntents.isEmpty()) chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS, extraIntents.toArray(new Intent[0]));
                               startActivityForResult(chooser, FILECHOOSER_RESULTCODE);
                           } catch (Exception e) {
@@ -506,7 +511,7 @@ jobs:
           sed -i "s|__TARGET_URL__|$TARGET_URL|g" "app/src/main/java/$PKG_PATH/MainActivity.java"
           sed -i "s|__TARGET_ATM_URL__|$TARGET_ATM_URL|g" "app/src/main/java/$PKG_PATH/MainActivity.java"
 
-      - name: Generate Manifest & Fresh Keystore
+      - name: Generate Manifest & Keystore
         run: |
           APP_NAME="${{ github.event.inputs.app_name || 'Afuma Water Atm' }}"
           cat << EOF > app/src/main/AndroidManifest.xml
@@ -525,6 +530,9 @@ jobs:
               <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
               <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
               <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
+              <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+              <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+              <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
               <queries>
                   <package android:name="com.whatsapp" />
                   <package android:name="com.whatsapp.w4b" />
@@ -557,22 +565,21 @@ jobs:
           </manifest>
           EOF
 
-          K_ALIAS="afuma_water_alias"
-          K_STORE_PASS="AfumaWaterAtm123"
-          K_PASS="AfumaWaterAtm123"
+          K_ALIAS="${{ secrets.KEY_ALIAS || 'afuma_water_alias' }}"
+          K_STORE_PASS="${{ secrets.KEYSTORE_PASSWORD || 'AfumaWaterAtm123' }}"
+          K_PASS="${{ secrets.KEY_PASSWORD || 'AfumaWaterAtm123' }}"
 
-          rm -f app/afumawater_master.keystore app/upload_certificate.pem
           keytool -genkey -v -keystore app/afumawater_master.keystore -alias "$K_ALIAS" -keyalg RSA -keysize 2048 -validity 10000 -storepass "$K_STORE_PASS" -keypass "$K_PASS" -dname "CN=Afuma Water Atm, OU=App, O=AfumaWater, L=Lahore, S=Punjab, C=PK"
           keytool -export -rfc -keystore app/afumawater_master.keystore -alias "$K_ALIAS" -file app/upload_certificate.pem -storepass "$K_STORE_PASS"
 
       - name: Generate Gradle Files & Build AAB + APK
         run: |
           PKG_NAME="${{ github.event.inputs.package_name || 'com.afumawater.atm' }}"
-          V_CODE="${{ github.event.inputs.version_code || '13015' }}"
-          V_NAME="${{ github.event.inputs.version_name || '2.15.0' }}"
-          K_ALIAS="afuma_water_alias"
-          K_STORE_PASS="AfumaWaterAtm123"
-          K_PASS="AfumaWaterAtm123"
+          V_CODE="${{ github.event.inputs.version_code || '10012' }}"
+          V_NAME="${{ github.event.inputs.version_name || '1.2.0' }}"
+          K_ALIAS="${{ secrets.KEY_ALIAS || 'afuma_water_alias' }}"
+          K_STORE_PASS="${{ secrets.KEYSTORE_PASSWORD || 'AfumaWaterAtm123' }}"
+          K_PASS="${{ secrets.KEY_PASSWORD || 'AfumaWaterAtm123' }}"
 
           cat << 'EOF' > settings.gradle
           pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
@@ -632,3 +639,4 @@ jobs:
             app/build/outputs/bundle/release/app-release.aab
             app/build/outputs/apk/release/app-release.apk
             app/upload_certificate.pem
+            app/afumawater_master.keystore
